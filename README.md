@@ -55,11 +55,11 @@ evaluated by a self-contained C++ implementation.
 
 | Version | Highlights | Lichess (`@XMTCore`) | CCRL 40/15 | CCRL Blitz |
 |---|---|---|---|---|
-| **v1.0.0** | Bitboard core, Lazy SMP, PeSTO evaluation, `PolicyValueNet` (129,591 training games) | Debut: 1225 -> 1900 Rapid | TBD | TBD |
+| **v1.0.0** | Bitboard core, Lazy SMP, PeSTO evaluation, `PolicyValueNet` (129,591 training games) | Debut: 1225 -> 1900 Blitz | TBD | TBD |
 | **v1.1.0** | Full UCI pondering (`go ponder` / `ponderhit`) | n/a | TBD | TBD |
 | **v1.2.0** | Syzygy tablebases, 3-4-5 pieces, via Fathom (`SyzygyPath`) | n/a | TBD | TBD |
-| **v1.3.0** | Pin-aware SEE, updated network (132,151 training games, loss 6.38) | **2172 Blitz / 2294 Bullet**, wins against bots rated 2200-2541 | TBD | TBD |
-| **v1.4.0** (current) | Cross-root repetition fix, 50-move null-move fix, extended Syzygy WDL probing (`halfmove < 90`), adaptive low-time check, thread-local NN buffers & lazy SEE | Active | TBD | TBD |
+| **v1.3.0** | Pin-aware SEE, updated network (132,151 training games, loss 6.38) | **2185 Blitz / 2294 Bullet / 2488 Rapid (prov.)**, wins against bots rated 2200-2541 | TBD | TBD |
+| **v1.4.0** (current) | Cross-root repetition fix, 50-move null-move fix, extended Syzygy WDL probing (`halfmove < 90`), adaptive low-time check, thread-local NN buffers & lazy SEE | **2185+ Blitz / 2294 Bullet** | TBD | TBD |
 
 Lichess profile: <https://lichess.org/@/XMTCore>. Lichess ratings depend on the opponent pool and are not
 comparable to CCRL ratings. CCRL columns will be filled in once the lists are published.

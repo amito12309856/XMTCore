@@ -238,6 +238,9 @@ int Worker::search(int depth, int alpha, int beta, int ply, bool doNull) {
     }
   }
 
+  // Internal Iterative Reduction: reduce nodes without a TT move.
+  if (depth >= 4 && ttMove == NO_MOVE && !inCheck) --depth;
+
   Move list[256];
   int sc[256];
   int n = generate(pos, list, false);

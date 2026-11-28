@@ -92,7 +92,7 @@ int Worker::score_move(Move m, Move ttMove, int ply, int prior) const {
     int attacker = type_of(pos.board[from]);
     int mvvlva = SEE_VALUE[victim] * 16 - attacker;
     if (promo) return promo == QUEEN ? 2500000 + mvvlva : -900000 + SEE_VALUE[promo];
-    return pos.see_ge(m, 0) ? 2000000 + mvvlva : -1000000 + mvvlva;
+    return 2000000 + mvvlva;  // SEE is evaluated lazily when this move reaches the front.
   }
   if (m == killers[ply][0]) return 900000;
   if (m == killers[ply][1]) return 800000;
@@ -103,7 +103,7 @@ int Worker::score_move(Move m, Move ttMove, int ply, int prior) const {
 int Worker::qsearch(int alpha, int beta, int ply) {
   pvLen[ply] = ply;
   ++nodes;
-  if ((nodes & 2047) == 0) check_time();
+  if ((nodes & (hardMs < 1000 ? 511 : 2047)) == 0) check_time();
   if (stopped()) return 0;
   if (ply > seldepth) seldepth = ply;
   if (ply > 0 && pos.is_draw(ply)) return 0;
@@ -179,7 +179,7 @@ int Worker::search(int depth, int alpha, int beta, int ply, bool doNull) {
   pvLen[ply] = ply;
   const bool pvNode = (beta - alpha) > 1;
   ++nodes;
-  if ((nodes & 2047) == 0) check_time();
+  if ((nodes & (hardMs < 1000 ? 511 : 2047)) == 0) check_time();
   if (stopped()) return 0;
   if (ply > seldepth) seldepth = ply;
 
@@ -205,7 +205,7 @@ int Worker::search(int depth, int alpha, int beta, int ply, bool doNull) {
     }
   }
 
-  if (!pvNode && ply > 0) {
+  if (!pvNode && ply > 0 && pos.halfmove < 90) {
     int tbScore = 0;
     if (syzygy_probe_wdl(pos, tbScore)) {
       if (tbScore > 0) tbScore -= ply;
@@ -259,6 +259,13 @@ int Worker::search(int depth, int alpha, int beta, int ply, bool doNull) {
 
     const int toPc = pos.board[to_sq(m)];
     const bool isCap = toPc != NO_PIECE || (m & FLAG_EP);
+    if (isCap && !promo_of(m) && sc[i] >= 2000000 && !pos.see_ge(m, 0)) {
+      const int victim = (m & FLAG_EP) ? PAWN : (toPc == NO_PIECE ? PAWN : type_of(toPc));
+      const int attacker = type_of(pos.board[from_sq(m)]);
+      sc[i] = -1000000 + SEE_VALUE[victim] * 16 - attacker;
+      --i;  // Re-select so the newly demoted capture is considered in order.
+      continue;
+    }
     const bool isQuiet = !isCap && !promo_of(m);
 
     bool pruneIfNoCheck = false;

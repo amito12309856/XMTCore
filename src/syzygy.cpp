@@ -1,4 +1,4 @@
-﻿#include "syzygy.h"
+#include "syzygy.h"
 #include <vector>
 extern "C" {
 #include "fathom/tbprobe.h"
@@ -31,13 +31,13 @@ static inline void extract_bbs(const Position& pos, Bitboard& w, Bitboard& b, Bi
 
 bool syzygy_probe_wdl(const Position& pos, int& score) {
   if (TB_LARGEST == 0) return false;
-  if (pos.castling != 0 || pos.halfmove != 0) return false;
+  if (pos.castling != 0 || pos.halfmove >= 90) return false;
   if (popcount(pos.occ) > (int)TB_LARGEST) return false;
 
   Bitboard w, b, k, q, r, bi, kn, p;
   extract_bbs(pos, w, b, k, q, r, bi, kn, p);
   unsigned ep = (pos.ep > 0 && pos.ep < 64) ? (unsigned)pos.ep : 0u;
-  unsigned res = tb_probe_wdl(w, b, k, q, r, bi, kn, p, 0, 0, ep, pos.stm == WHITE);
+  unsigned res = tb_probe_wdl(w, b, k, q, r, bi, kn, p, (unsigned)pos.halfmove, 0, ep, pos.stm == WHITE);
 
   if (res == TB_RESULT_FAILED) return false;
   if (res == TB_WIN) score = TB_WIN_SCORE;

@@ -386,7 +386,6 @@ void Position::do_null() {
   }
   key ^= ZobSide;
   stm ^= 1;
-  ++halfmove;
   st.push_back(s);
 }
 
@@ -398,14 +397,13 @@ void Position::undo_null() {
 }
 
 bool Position::is_repetition(int ply) const {
-  int n = (int)st.size();
-  int lim = std::min(halfmove, n);
-  int cnt = 0;
-  for (int i = 4; i <= lim; i += 2) {
-    if (st[n - i].key == key) {
-      if (i <= ply) return true;  // repetition inside the search tree
-      if (++cnt >= 2) return true;  // terceira ocorrencia na partida
-    }
+  (void)ply;
+  for (int i = (int)st.size() - 1; i >= 0; --i) {
+    const StateInfo& s = st[(size_t)i];
+    if (s.move == NO_MOVE) continue;  // Null moves are not game history.
+    if (s.key == key) return true;
+    // halfmove == 0 marks the position after the last irreversible move.
+    if (s.halfmove == 0) break;
   }
   return false;
 }

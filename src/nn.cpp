@@ -61,10 +61,13 @@ static inline void conv3x3(const float* in, float* out, const float* w, const fl
 }
 
 void Network::evaluate(const Position& pos, float& value, float* logits) const {
-  alignas(32) float A[100 * C];
-  alignas(32) float B[100 * C];
-  std::memset(A, 0, sizeof(A));
-  std::memset(B, 0, sizeof(B));
+  struct alignas(32) ActivationBuffers {
+    float A[100 * C] = {};
+    float B[100 * C] = {};
+  };
+  static thread_local ActivationBuffers buffers;
+  float* const A = buffers.A;
+  float* const B = buffers.B;
 
   // Layer 1 (sparse binary input: sum the kernel of each piece)
   for (int y = 0; y < 8; ++y)

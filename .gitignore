@@ -11,3 +11,10 @@ __pycache__/
 bot.log
 /XMTCore
 *.pth
+
+*.7z
+*.pgn
+training/*.bin
+training/*.pt
+
+tools/stockfish/

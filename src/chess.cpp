@@ -1,5 +1,6 @@
 #include "chess.h"
 
+#include <cassert>
 #include <sstream>
 
 namespace xmt {
@@ -171,6 +172,77 @@ std::string move_to_uci(Move m) {
 }
 
 // ------------------------------------------------------------------ Position
+void Position::ensure_nnue_accumulator() {
+  if (!nnue_is_loaded()) return;
+  const uint32_t generation = nnue_generation();
+  Accumulator& current = accStack[accPly];
+  if (current.computed && current.generation == generation) return;
+
+  int base = accPly - 1;
+  while (base >= 0 && (!accStack[base].computed || accStack[base].generation != generation)) --base;
+  if (base < 0) {
+    nnue_refresh(*this, current);
+    return;
+  }
+
+  const int pending = accPly - base;
+  bool forceRefresh = pending > 4;
+  for (int i = base + 1; i <= accPly; ++i)
+    forceRefresh |= accStack[i].needsRefresh;
+  current.generation = generation;
+  for (int perspective = 0; perspective < 2; ++perspective) {
+    const int kingBucket = nnue_king_bucket(king_sq(perspective), perspective);
+    if (forceRefresh || accStack[base].kingBucket[perspective] != kingBucket) {
+      nnue_refresh_perspective(*this, current, perspective);
+      continue;
+    }
+
+    std::memcpy(current.values[perspective], accStack[base].values[perspective],
+                sizeof(current.values[perspective]));
+    current.kingBucket[perspective] = accStack[base].kingBucket[perspective];
+    for (int i = base + 1; i <= accPly; ++i) {
+      const Accumulator& delta = accStack[i];
+      if (delta.movedPiece == NO_PIECE) continue;
+      nnue_feature_delta(current, perspective, delta.movedPiece, delta.fromSq, false);
+      if (delta.capPiece != NO_PIECE)
+        nnue_feature_delta(current, perspective, delta.capPiece, delta.capSq, false);
+      const int placed = delta.promPiece != NO_PIECE ? delta.promPiece : delta.movedPiece;
+      nnue_feature_delta(current, perspective, placed, delta.toSq, true);
+      if (delta.rookFrom >= 0) {
+        const int rook = make_piece(color_of(delta.movedPiece), ROOK);
+        nnue_feature_delta(current, perspective, rook, delta.rookFrom, false);
+        nnue_feature_delta(current, perspective, rook, delta.rookTo, true);
+      }
+    }
+  }
+  current.computed = true;
+}
+
+void Position::prepare_nnue_child() {
+  if ((size_t)(accPly + 1) >= accStack.size())
+    accStack.resize(std::max((size_t)(accPly + 2), accStack.size() + (size_t)NNUE_ACC_STACK_SIZE));
+  assert((size_t)(accPly + 1) < accStack.size());
+  ++accPly;
+  Accumulator& child = accStack[accPly];
+  child.generation = 0;
+  child.computed = false;
+  child.movedPiece = child.capPiece = child.promPiece = NO_PIECE;
+  child.fromSq = child.toSq = child.capSq = child.rookFrom = child.rookTo = -1;
+  child.needsRefresh = false;
+}
+
+void Position::refresh_nnue_accumulator() {
+  accPly = 0;
+  accStack.resize(1);
+  nnue_refresh(*this, accStack[0]);
+}
+
+const Accumulator& Position::nnue_accumulator() const {
+  Position* self = const_cast<Position*>(this);
+  self->ensure_nnue_accumulator();
+  return accStack[accPly];
+}
+
 void Position::put_piece(int pc, int s) {
   Bitboard b = sq_bb(s);
   int c = color_of(pc), t = type_of(pc);
@@ -222,6 +294,9 @@ bool Position::set_fen(const std::string& fen) {
   std::memset(byColor, 0, sizeof(byColor));
   occ = 0;
   key = 0;
+  accPly = 0;
+  accStack.resize(1);
+  accStack[0].generation = 0;
   mg[0] = mg[1] = eg[0] = eg[1] = 0;
   phase = 0;
   st.clear();
@@ -261,6 +336,10 @@ bool Position::set_fen(const std::string& fen) {
   key ^= ZobCastle[castling];
   if (stm == BLACK) key ^= ZobSide;
   if (ep != -1) key ^= ZobEp[file_of(ep)];
+  refresh_nnue_accumulator();
+#ifndef NDEBUG
+  assert(nnue_accumulator_matches(*this, nnue_accumulator()));
+#endif
   return true;
 }
 
@@ -272,6 +351,7 @@ Bitboard Position::attackers_to(int s, Bitboard o) const {
 }
 
 bool Position::do_move(Move m) {
+  prepare_nnue_child();
   StateInfo s;
   s.key = key;
   s.castling = castling;
@@ -286,6 +366,12 @@ bool Position::do_move(Move m) {
   const int us = stm, them = us ^ 1;
   const int from = from_sq(m), to = to_sq(m), promo = promo_of(m);
   const int pc = board[from];
+  Accumulator& delta = accStack[accPly];
+  delta.movedPiece = pc;
+  delta.fromSq = from;
+  delta.toSq = to;
+  delta.promPiece = promo ? make_piece(us, promo) : NO_PIECE;
+  delta.rookFrom = delta.rookTo = -1;
 
   if (ep != -1) {
     key ^= ZobEp[file_of(ep)];
@@ -296,13 +382,16 @@ bool Position::do_move(Move m) {
   if (m & FLAG_EP) {
     int capsq = to + (us == WHITE ? -8 : 8);
     s.captured = board[capsq];
+    delta.capSq = capsq;
     remove_piece(capsq);
     halfmove = 0;
   } else if (board[to] != NO_PIECE) {
     s.captured = board[to];
+    delta.capSq = to;
     remove_piece(to);
     halfmove = 0;
   }
+  delta.capPiece = s.captured;
   move_piece(from, to);
 
   if (type_of(pc) == PAWN) {
@@ -320,11 +409,12 @@ bool Position::do_move(Move m) {
     }
   }
   if (m & FLAG_CASTLE) {
-    if (to == 6) move_piece(7, 5);
-    else if (to == 2) move_piece(0, 3);
-    else if (to == 62) move_piece(63, 61);
-    else if (to == 58) move_piece(56, 59);
+    if (to == 6) { delta.rookFrom = 7; delta.rookTo = 5; move_piece(7, 5); }
+    else if (to == 2) { delta.rookFrom = 0; delta.rookTo = 3; move_piece(0, 3); }
+    else if (to == 62) { delta.rookFrom = 63; delta.rookTo = 61; move_piece(63, 61); }
+    else if (to == 58) { delta.rookFrom = 56; delta.rookTo = 59; move_piece(56, 59); }
   }
+  delta.needsRefresh = (m & FLAG_CASTLE) || promo != 0;
 
   key ^= ZobCastle[castling];
   castling &= CastleMask[from] & CastleMask[to];
@@ -339,12 +429,16 @@ bool Position::do_move(Move m) {
     undo_move();
     return false;
   }
+#ifndef NDEBUG
+  assert(nnue_accumulator_matches(*this, nnue_accumulator()));
+#endif
   return true;
 }
 
 void Position::undo_move() {
   const StateInfo s = st.back();
   st.pop_back();
+  --accPly;
   const Move m = s.move;
   const int us = stm ^ 1;
   stm = us;
@@ -373,9 +467,13 @@ void Position::undo_move() {
   mg[0] = s.mg[0]; mg[1] = s.mg[1];
   eg[0] = s.eg[0]; eg[1] = s.eg[1];
   phase = s.phase;
+#ifndef NDEBUG
+  assert(nnue_accumulator_matches(*this, nnue_accumulator()));
+#endif
 }
 
 void Position::do_null() {
+  prepare_nnue_child();
   StateInfo s;
   s.key = key; s.castling = castling; s.ep = ep; s.halfmove = halfmove;
   s.captured = NO_PIECE; s.move = NO_MOVE;
@@ -387,6 +485,9 @@ void Position::do_null() {
   key ^= ZobSide;
   stm ^= 1;
   st.push_back(s);
+#ifndef NDEBUG
+  assert(nnue_accumulator_matches(*this, nnue_accumulator()));
+#endif
 }
 
 void Position::undo_null() {
@@ -394,6 +495,10 @@ void Position::undo_null() {
   st.pop_back();
   stm ^= 1;
   key = s.key; ep = s.ep; halfmove = s.halfmove;
+  --accPly;
+#ifndef NDEBUG
+  assert(nnue_accumulator_matches(*this, nnue_accumulator()));
+#endif
 }
 
 bool Position::is_repetition(int ply) const {

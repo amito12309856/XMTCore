@@ -12,6 +12,7 @@
 #include "chess.h"
 #include "eval.h"
 #include "nn.h"
+#include "nnue.h"
 #include "search.h"
 
 #ifdef _WIN32
@@ -101,6 +102,35 @@ static int run_nn_test(const Network& net, const std::string& file) {
   return (maxV < 2e-3 && maxL < 2e-2 && !bad && lines) ? 0 : 2;
 }
 
+static int run_nnue_test(const std::string& referencePath, const std::string& weightPath) {
+  std::string err;
+  if (!nnue_load(weightPath, err)) { std::printf("error: %s\n", err.c_str()); return 1; }
+  nnue_set_enabled(true);
+  std::ifstream in(referencePath);
+  if (!in) { std::printf("cannot open %s\n", referencePath.c_str()); return 1; }
+  std::string line;
+  int lines = 0, bad = 0;
+  while (std::getline(in, line)) {
+    if (line.empty() || line[0] == '#') continue;
+    size_t sep = line.rfind('|');
+    if (sep == std::string::npos) continue;
+    Position p;
+    if (!p.set_fen(line.substr(0, sep))) { ++bad; continue; }
+    int expected = 0;
+    try { expected = std::stoi(line.substr(sep + 1)); }
+    catch (...) { ++bad; continue; }
+    int actual = nnue_evaluate(p);
+    if (actual != expected) {
+      ++bad;
+      if (bad <= 5) std::printf("mismatch line %d: expected %d, got %d\n", lines + 1, expected, actual);
+    }
+    ++lines;
+  }
+  std::printf("nnue-test: %d positions, errors=%d -> %s\n", lines, bad,
+              (lines >= 40 && bad == 0) ? "OK" : "FAILED");
+  return lines >= 40 && bad == 0 ? 0 : 2;
+}
+
 static int run_bench(Searcher& s, int depth, int threads, int hashMb) {
   s.set_threads(threads);
   s.set_hash_mb(hashMb);
@@ -136,6 +166,8 @@ struct Engine {
   Network net;
   std::thread worker;
   std::string nnPath, exeDir;
+  std::string nnuePath;
+  bool useNNUE = true;
   int hashMb = 64;
 
   void load_net() {
@@ -147,7 +179,20 @@ struct Engine {
               std::to_string(net.games) + " games)");
     } else {
       searcher.set_network(nullptr);
-      uci_out("info string NO neural network (" + err + ") - using classical evaluation only");
+      uci_out("info string PolicyValueNet unavailable (" + err + ") - policy priors disabled");
+    }
+  }
+
+  void load_nnue() {
+    const std::string path = nnuePath.empty() ? exeDir + "/xmtcore_nnue.bin" : nnuePath;
+    std::string err;
+    if (nnue_load(path, err)) {
+      pos.refresh_nnue_accumulator();
+      nnue_set_enabled(useNNUE);
+      uci_out("info string NNUE loaded: " + path);
+    } else {
+      nnue_set_enabled(false);
+      uci_out("info string NNUE unavailable (" + err + ") - using classical evaluation");
     }
   }
 
@@ -177,6 +222,7 @@ struct Engine {
         p.do_move(m);
       }
     }
+    p.refresh_nnue_accumulator();
     pos = p;
   }
 
@@ -228,6 +274,8 @@ struct Engine {
     else if (name == "Move Overhead") searcher.opts.moveOverhead = num(0, 5000, 100);
     else if (name == "UseNN") searcher.opts.useNN = boolean();
     else if (name == "NNPath") { nnPath = value; load_net(); }
+    else if (name == "UseNNUE") { useNNUE = boolean(); nnue_set_enabled(useNNUE); }
+    else if (name == "NNUEPath") { nnuePath = value; load_nnue(); }
     else if (name == "NNPly") searcher.opts.nnPly = num(0, 6, 2);
     else if (name == "NNMargin") searcher.opts.nnMargin = num(0, 100, 15);
     else if (name == "NNValueCp") searcher.opts.nnValueCp = num(0, 300, 30);
@@ -256,6 +304,8 @@ struct Engine {
         uci_out("option name Clear Hash type button");
         uci_out("option name UseNN type check default true");
         uci_out("option name NNPath type string default <empty>");
+        uci_out("option name UseNNUE type check default true");
+        uci_out("option name NNUEPath type string default xmtcore_nnue.bin");
         uci_out("option name NNPly type spin default 2 min 0 max 6");
         uci_out("option name NNMargin type spin default 15 min 0 max 100");
         uci_out("option name NNValueCp type spin default 30 min 0 max 300");
@@ -285,6 +335,8 @@ int main(int argc, char** argv) {
   }
   if (argc >= 3 && std::string(argv[1]) == "--perft") {
     std::string fen = argc >= 4 ? argv[3] : "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+    std::string ignoredError;
+    nnue_load(dir + "/xmtcore_nnue.bin", ignoredError);
     return run_perft(fen, std::atoi(argv[2]));
   }
   if (argc >= 3 && std::string(argv[1]) == "--nn-test") {
@@ -295,13 +347,21 @@ int main(int argc, char** argv) {
     return run_nn_test(net, argv[2]);
   }
 
+  if (argc >= 3 && std::string(argv[1]) == "--nnue-test") {
+    const std::string ref = argv[2];
+    const std::string weights = argc >= 4 ? argv[3] : dir + "/xmtcore_nnue.bin";
+    return run_nnue_test(ref, weights);
+  }
+
   Engine eng;
   eng.exeDir = dir;
   if (argc >= 2 && std::string(argv[1]) == "--bench") {
+    eng.load_nnue();
     eng.load_net();
     return run_bench(eng.searcher, argc >= 3 ? std::atoi(argv[2]) : 9, argc >= 4 ? std::atoi(argv[3]) : 1,
                      argc >= 5 ? std::atoi(argv[4]) : 64);
   }
+  eng.load_nnue();
   eng.load_net();
   eng.loop();
   return 0;

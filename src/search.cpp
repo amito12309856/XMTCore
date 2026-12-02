@@ -215,7 +215,7 @@ int Worker::search(int depth, int alpha, int beta, int ply, bool doNull) {
     }
   }
 
-  const int staticEval = inCheck ? 0 : evaluate(pos);
+  const int staticEval = (inCheck || pvNode) ? 0 : evaluate(pos);
   const int us = pos.stm;
 
   if (!pvNode && !inCheck) {

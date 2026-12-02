@@ -6,6 +6,8 @@
 #include <cstring>
 #include <string>
 #include <vector>
+
+#include "nnue.h"
 #if defined(_MSC_VER)
 #include <intrin.h>
 #endif
@@ -117,10 +119,13 @@ class Position {
   uint64_t key;
   int mg[2], eg[2], phase;
   std::vector<StateInfo> st;
+  std::vector<Accumulator> accStack;
 
-  Position() { st.reserve(1024); set_startpos(); }
+  Position() : accStack(1) { st.reserve(1024); set_startpos(); }
   void set_startpos();
   bool set_fen(const std::string& fen);
+  void refresh_nnue_accumulator();
+  const Accumulator& nnue_accumulator() const;
 
   Bitboard pieces(int c, int pt) const { return byColor[c] & byType[pt]; }
   int king_sq(int c) const { return lsb(byColor[c] & byType[KING]); }
@@ -140,6 +145,9 @@ class Position {
   Move parse_move(const std::string& s);  // NO_MOVE se invalido/ilegal
 
  private:
+  int accPly = 0;
+  void ensure_nnue_accumulator();
+  void prepare_nnue_child();
   void put_piece(int pc, int s);
   void remove_piece(int s);
   void move_piece(int from, int to);

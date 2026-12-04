@@ -13,17 +13,19 @@ jobs:
         shell: pwsh
         run: |
           gcc -O3 -std=c11 -flto -DNDEBUG -Isrc/fathom -c src/fathom/tbprobe.c -o tbprobe.o
-          g++ -O3 -std=c++17 -march=x86-64-v3 -flto -DNDEBUG -static -Isrc/fathom -o XMTCore.exe src/chess.cpp src/eval.cpp src/nn.cpp src/search.cpp src/syzygy.cpp src/main.cpp tbprobe.o -pthread
-          g++ -O3 -std=c++17 -march=x86-64 -flto -DNDEBUG -static -Isrc/fathom -o XMTCore-generic.exe src/chess.cpp src/eval.cpp src/nn.cpp src/search.cpp src/syzygy.cpp src/main.cpp tbprobe.o -pthread
+          g++ -O3 -std=c++17 -march=x86-64-v3 -flto -DNDEBUG -static -Isrc/fathom -o XMTCore.exe src/chess.cpp src/eval.cpp src/nn.cpp src/nnue.cpp src/search.cpp src/syzygy.cpp src/main.cpp tbprobe.o -pthread
+          g++ -O3 -std=c++17 -march=x86-64 -flto -DNDEBUG -static -Isrc/fathom -o XMTCore-generic.exe src/chess.cpp src/eval.cpp src/nn.cpp src/nnue.cpp src/search.cpp src/syzygy.cpp src/main.cpp tbprobe.o -pthread
           Remove-Item tbprobe.o -Force
       - name: Package
         shell: pwsh
         run: |
           $name = "XMTCore-${{ github.ref_name }}-win64"
           New-Item -ItemType Directory $name | Out-Null
+          $weights = Join-Path $name "weights"
+          New-Item -ItemType Directory $weights | Out-Null
           Copy-Item XMTCore.exe, XMTCore-generic.exe, LICENSE, README.md $name
-          Copy-Item weights/xmtcore.nn $name
-          Compress-Archive -Path $name -DestinationPath "$name.zip"
+          Copy-Item weights/xmtcore_nnue.bin, weights/xmtcore.nn $weights
+          Compress-Archive -Path "$name/*" -DestinationPath "$name.zip"
       - uses: softprops/action-gh-release@v2
         with:
           files: XMTCore-*-win64.zip

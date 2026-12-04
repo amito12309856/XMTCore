@@ -7,3 +7,5 @@ jobs:
       - uses: actions/checkout@v4
       - run: make ARCH=x86-64-v2
       - run: make test ARCH=x86-64-v2
+      - run: ./XMTCore --version | grep -Fx 'XMTCore 2.0.1'
+      - run: ./XMTCore --nnue-test weights/nnue_reference.txt weights/xmtcore_nnue.bin

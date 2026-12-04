@@ -172,8 +172,19 @@ struct Engine {
 
   void load_net() {
     std::string err;
-    std::string path = nnPath.empty() ? exeDir + "/xmtcore.nn" : nnPath;
-    if (net.load(path, err)) {
+    std::string path = nnPath;
+    bool loaded = false;
+    if (path.empty()) {
+      path = exeDir + "/xmtcore.nn";
+      loaded = net.load(path, err);
+      if (!loaded) {
+        path = exeDir + "/weights/xmtcore.nn";
+        loaded = net.load(path, err);
+      }
+    } else {
+      loaded = net.load(path, err);
+    }
+    if (loaded) {
       searcher.set_network(&net);
       uci_out("info string network loaded: " + path + " (generation " + std::to_string(net.generation) + ", " +
               std::to_string(net.games) + " games)");
@@ -314,7 +325,7 @@ struct Engine {
         uci_out("option name Move Overhead type spin default 100 min 0 max 5000");
         uci_out("option name Clear Hash type button");
         uci_out("option name UseNN type check default true");
-        uci_out("option name NNPath type string default <empty>");
+        uci_out("option name NNPath type string default xmtcore.nn (fallback: weights/xmtcore.nn)");
         uci_out("option name UseNNUE type check default true");
         uci_out("option name NNUEPath type string default xmtcore_nnue.bin (fallback: weights/xmtcore_nnue.bin)");
         uci_out("option name NNPly type spin default 2 min 0 max 6");

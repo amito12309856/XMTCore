@@ -2,7 +2,7 @@
 
 # XMTCore
 
-**A UCI chess engine in C++17: multi-threaded alpha-beta search guided by a compact, dependency-free convolutional policy/value network.**
+**A UCI chess engine in C++17 with AVX2 NNUE evaluation and a compact policy/value network for move ordering.**
 
 [![License: GPL v3](https://img.shields.io/badge/license-GNU%20GPL%20v3.0-blue.svg)](LICENSE)
 [![Latest Release](https://img.shields.io/github/v/release/amito12309856/XMTCore?label=release)](https://github.com/amito12309856/XMTCore/releases/latest)
@@ -18,14 +18,13 @@
 
 ## Overview
 
-XMTCore is a UCI chess engine that combines a classical, highly optimized search with a small
-convolutional `PolicyValueNet` trained in PyTorch. The engine has **no external dependencies**
-(no ONNX Runtime, no DLLs): the network is exported to a flat binary file (`xmtcore.nn`, 98.5 KB) and
-evaluated by a self-contained C++ implementation.
+XMTCore is a UCI chess engine with a clean alpha-beta search, a quantized NNUE evaluator, and a separate
+convolutional `PolicyValueNet` for move ordering and root move tiebreaking. Both networks are evaluated by
+self-contained C++ implementations; runtime use requires no Python, PyTorch, ONNX Runtime, or extra DLLs.
 
 - **Search:** Negamax / PVS with Lazy SMP (1-64 threads), shared lock-free transposition table.
-- **Evaluation:** hybrid. A classical evaluation (PeSTO + structural terms) runs at every node; the network
-  supplies a policy prior for move ordering near the root and a bounded root tiebreak.
+- **Evaluation:** the SCReLU NNUE (`xmtcore_nnue.bin`) scores search positions; PeSTO is the fallback if NNUE
+  weights are unavailable. The separate `xmtcore.nn` PolicyValueNet supplies move-ordering priors and a root tiebreak.
 - **Endgames:** Syzygy 3-4-5 piece tablebases via Fathom.
 - **Pondering:** full UCI support (`go ponder` / `ponderhit`).
 - **Not supported:** Chess960.
@@ -35,7 +34,8 @@ evaluated by a self-contained C++ implementation.
 ## Quick Start
 
 1. Download the build that matches your CPU from the [latest release](https://github.com/amito12309856/XMTCore/releases/latest).
-2. Place **`xmtcore.nn` in the same directory as the executable** (or point to it with the `NNPath` UCI option).
+2. Keep the release's `weights` folder next to the executable. It contains both `xmtcore_nnue.bin` (NNUE evaluation)
+   and `xmtcore.nn` (policy/value network). The engine also checks for either file beside the executable.
 3. Add the executable to any UCI GUI (Arena, Cute Chess, En Croissant, Banksia, ...) or use it with a tournament manager.
 
 | Binary | Target | Recommended for |
@@ -43,8 +43,9 @@ evaluated by a self-contained C++ implementation.
 | `XMTCore.exe` | `x86-64-v3` (AVX2) | Modern CPUs (roughly 2015 and newer). Fastest build; use this one by default. |
 | `XMTCore-generic.exe` | baseline `x86-64` | Older CPUs without AVX2, or if `XMTCore.exe` fails to start. |
 
-> **Important:** without `xmtcore.nn` next to the executable (or a valid `NNPath`), the engine still runs, but
-> with the classical evaluation only, and neural move ordering and the root tiebreak are disabled.
+> **Important:** if `xmtcore_nnue.bin` is missing or invalid, the engine falls back to PeSTO evaluation. If
+> `xmtcore.nn` is missing, NNUE evaluation still works, but policy move ordering and the root tiebreak are disabled.
+> Set `NNUEPath` or `NNPath` to use files in custom locations.
 
 **Suggested settings for testing:** `Threads` = number of physical cores, `Hash` = 64-512 MB per game (see
 [UCI options](#uci-options)), `Move Overhead` = 100-150 ms.
@@ -61,7 +62,8 @@ evaluated by a self-contained C++ implementation.
 | **v1.3.0** | Pin-aware SEE, updated network (132,151 training games, loss 6.38) | **2185 Blitz / 2294 Bullet / 2488 Rapid (prov.)**, wins against bots rated 2200-2541 | TBD | TBD |
 | **v1.4.0** | Cross-root repetition fix, 50-move null-move fix, extended Syzygy WDL probing (`halfmove < 90`), adaptive low-time check, thread-local NN buffers & lazy SEE | **2227 Blitz / 2294 Bullet** | TBD | TBD |
 | **v1.5.0** | Internal Iterative Reductions (IIR, -22% nodes at fixed depth, +23.2 Elo validated) | **2282 Blitz / 2623 Rapid** | TBD | TBD |
-| **v2.0.0** (current) | Incremental Dual-Perspective NNUE (`16 King Buckets`, `(12,288 -> 512) x 2 -> 8 Output Buckets`, `SCReLU` AVX2, Lazy Accumulator, distilled on 4.5M elite positions, **+391.6 ± 96.2 Elo** / `85W-11D-4L` in 100-game gauntlet over v1.5.0) | Active | TBD | TBD |
+| **v2.0.0** | Initial dual-perspective NNUE (`16 King Buckets`, `(12,288 -> 512) x 2 -> 8 Output Buckets`, SCReLU, AVX2, lazy accumulator) | Active | TBD | TBD |
+| **v2.0.1** (current) | Corrected NNUE model metadata and inference scale (`clip=127`, `output_scale=16`); release contains both NNUE and PolicyValueNet weights | Active | TBD | TBD |
 
 Lichess profile: <https://lichess.org/@/XMTCore>. Lichess ratings depend on the opponent pool and are not
 comparable to CCRL ratings. CCRL columns will be filled in once the lists are published.
@@ -94,9 +96,10 @@ python tools/match.py --engine ./XMTCore --stockfish /path/to/stockfish --elo 15
 | Board representation | Bitboards, magic bitboards for sliders |
 | Search | Negamax, PVS, iterative deepening, aspiration windows, Lazy SMP (1-64 threads) |
 | Transposition table | Shared, lock-free, 16-byte entries, flags EXACT / ALPHA / BETA |
-| Evaluation | PeSTO piece-square tables + structural terms, guided by the network at the root |
-| Network | `PolicyValueNet`, input `(12, 8, 8)`, 3 x conv3x3 (32 channels), policy over 4096 from-to pairs, scalar value |
-| Network file | `xmtcore.nn`, float32, 98.5 KB |
+| Evaluation | Dual-perspective SCReLU NNUE; PeSTO fallback |
+| NNUE | `(12,288 -> 512) x 2 -> 8` output buckets, 16 king buckets, AVX2 inference |
+| Policy/value network | `PolicyValueNet`, input `(12, 8, 8)`, 3 x conv3x3 (32 channels), policy over 4096 from-to pairs, scalar value |
+| Network files | `weights/xmtcore_nnue.bin` (NNUE), `weights/xmtcore.nn` (policy/value) |
 | Endgame tablebases | Syzygy 3-4-5 pieces (Fathom) |
 | Not supported | Chess960 |
 
@@ -108,7 +111,7 @@ python tools/match.py --engine ./XMTCore --stockfish /path/to/stockfish --elo 15
 | Parallelism | Lazy SMP. Threads share the transposition table and search the root with staggered depths. Each thread keeps its own history, killers, and network cache. Reported `nodes` and `nps` are summed over all threads |
 | Transposition table | Single shared table, bound flags `EXACT`, `ALPHA` (upper), `BETA` (lower), mate-score normalization |
 | Pruning | Null-move pruning (NMP), reverse futility pruning, razoring, futility pruning, late-move pruning, SEE-based pruning of losing captures |
-| Reductions / extensions | Late move reductions (LMR), check extension, singular extensions |
+| Reductions / extensions | Late move reductions (LMR), check extension |
 | Static exchange evaluation | Pin-aware SEE |
 | Quiescence | Captures and queen promotions with SEE and delta pruning; full evasion generation when in check |
 | Move ordering | Hash move, winning captures (SEE), killers, countermove heuristic, history heuristic, network policy prior |
@@ -117,19 +120,20 @@ python tools/match.py --engine ./XMTCore --stockfish /path/to/stockfish --elo 15
 | Pondering | `go ponder` / `ponderhit` |
 | Time management | Soft/hard limits derived from `wtime`/`btime`/`winc`/`binc`/`movestogo`, plus `Move Overhead` |
 
-### Hybrid evaluation
+### NNUE evaluation and policy network
 
-The classical evaluation (PeSTO tables with midgame/endgame interpolation, passed/isolated/doubled pawns,
-bishop pair, rooks on open and semi-open files, king pawn shield, mop-up term) is used at **every node**.
+The NNUE is the primary position evaluator throughout search. Its quantized feature transformer uses 12,288
+king-relative piece features and 512 hidden units per perspective, followed by one of eight SCReLU output
+buckets. The trained model uses `clip=127` and `output_scale=16`. The AVX2 build accelerates inference; the
+generic x86-64 build uses the portable implementation. If the NNUE file is absent or rejected, the engine uses
+the classical PeSTO evaluation instead.
 
-The network is deliberately **not** evaluated at leaf nodes: one forward pass costs roughly 1.4 M
-multiply-accumulates, which would reduce node throughput by about two orders of magnitude. Instead, it is used
-where its cost is amortized:
+`xmtcore.nn` is a separate convolutional `PolicyValueNet`. It does not replace NNUE evaluation; it provides:
 
 | Use | Where | Controlled by |
 |---|---|---|
-| Policy head as move-ordering prior | Root and the first `NNPly` plies, cached by Zobrist key (`NNCache`) | `NNPly` |
-| Value head + policy head as tiebreak | Root moves whose search score is within `NNMargin` cp of the best | `NNMargin`, `NNValueCp`, `NNPolicyCp` |
+| Policy head as move-ordering prior | Root and the first `NNPly` plies, cached by Zobrist key (`NNCache`) | `UseNN`, `NNPly` |
+| Value head + policy head as tiebreak | Root moves whose search score is within `NNMargin` cp of the best | `UseNN`, `NNMargin`, `NNValueCp`, `NNPolicyCp` |
 
 The tiebreak never selects a move outside the margin, so material safety is always determined by the search.
 
@@ -175,9 +179,9 @@ bias. Convolution weights are stored as `(ky, kx, in, out)`.
   +-------------------+                                 +----+-----------------------+----------+
                                                              |                       |
                                                  +-----------v---------+  +----------v----------+
-                                                 | Classical eval      |  | Network (nn.cpp)    |
-                                                 | PeSTO + structure   |  | policy: move order  |
-                                                 | used at every node  |  | value: root tiebreak|
+                                                 | NNUE (nnue.cpp)     |  | PolicyValueNet      |
+                                                 | primary evaluation  |  | policy: move order  |
+                                                 | PeSTO is fallback   |  | value: root tiebreak|
                                                  +---------------------+  +---------------------+
 ```
 
@@ -194,7 +198,9 @@ bias. Convolution weights are stored as `(ky, kx, in, out)`.
 | `Clear Hash` | button | | | Clears the transposition table and per-thread heuristics |
 | `SyzygyPath` | string | | | Path to Syzygy tablebase files (3-4-5 pieces) |
 | `UseNN` | check | true | | Enables the network (move ordering and root tiebreak) |
-| `NNPath` | string | empty | | Path to the network file; default is `xmtcore.nn` next to the executable |
+| `NNPath` | string | empty | | Path to `xmtcore.nn`; by default checks beside the executable, then `weights/xmtcore.nn` |
+| `UseNNUE` | check | true | | Enables NNUE position evaluation; if disabled, search uses classical PeSTO evaluation |
+| `NNUEPath` | string | empty | | Path to `xmtcore_nnue.bin`; by default checks beside the executable, then `weights/xmtcore_nnue.bin` |
 | `NNPly` | spin | 2 | 0-6 | Plies from the root at which the policy is used for move ordering |
 | `NNMargin` | spin | 15 | 0-100 | Root tiebreak margin in centipawns; 0 disables the tiebreak |
 | `NNValueCp` | spin | 30 | 0-300 | Tiebreak weight of the value head (centipawns at value = 1) |
@@ -206,7 +212,8 @@ Unknown options are ignored.
 
 ## Building from Source
 
-The network file must be next to the executable (`xmtcore.nn`) or set with the `NNPath` UCI option.
+Keep the `weights` directory beside the executable, or set `NNUEPath` and `NNPath` to custom network paths.
+By default, the engine checks for each network beside the executable and then under `weights/`.
 
 ### Linux / macOS / MinGW (make)
 
@@ -214,7 +221,6 @@ The network file must be next to the executable (`xmtcore.nn`) or set with the `
 make                       # g++ -O3 -march=native -flto
 make ARCH=x86-64-v3        # portable AVX2 build (use x86-64-v2 for older CPUs)
 make test                  # perft(5) check
-cp weights/xmtcore.nn .
 ```
 
 Plain `gcc` / `g++` (the Fathom tablebase prober is C, so it is compiled separately and linked in):
@@ -230,7 +236,6 @@ Open "x64 Native Tools Command Prompt for VS 2022" in the repository root:
 ```
 build.bat              # AVX2 build         -> XMTCore.exe
 build.bat generic      # baseline x64 build -> XMTCore-generic.exe
-copy weights\xmtcore.nn .
 ```
 
 ### Windows, MinGW-w64 (MSYS2)
@@ -249,6 +254,7 @@ XMTCore ships with deterministic self-checks so that any build can be validated 
 ```
 XMTCore --perft 5
 XMTCore --perft 6
+XMTCore --nnue-test weights/nnue_reference.txt weights/xmtcore_nnue.bin
 XMTCore --nn-test weights/nn_reference.txt weights/xmtcore.nn
 XMTCore --bench 12 1 64
 XMTCore --bench 20 8 512
@@ -259,9 +265,10 @@ XMTCore --version
 |---|---|
 | `--perft 5` | `perft(5) = 4865609` |
 | `--perft 6` | `perft(6) = 119060324` |
+| `--nnue-test <ref> <weights>` | `errors=0 -> OK` |
 | `--nn-test <ref> <nn>` | `max\|dValue\|` below 2e-3, `max\|dLogit\|` below 2e-2, `errors=0`, `OK` |
 | `--bench <depth> <threads> <hash_mb>` | Fixed-depth search of six positions; prints total nodes and aggregate nps |
-| `--version` | `XMTCore 2.0.0` |
+| `--version` | `XMTCore 2.0.1` |
 
 `nn_reference.txt` is generated by `export_model.py` from the PyTorch model. `--nn-test` compares the C++
 forward pass against those reference outputs, including positions with Black to move.
@@ -319,7 +326,7 @@ XMTCore --nn-test weights/nn_reference.txt weights/xmtcore.nn
 ```
 src/            C++17 engine sources (src/fathom: Fathom tablebase prober, C)
 training/       brain.py, train_pgn.py, distill_engine.py, export_model.py, requirements.txt
-weights/        xmtcore.nn, nn_reference.txt
+weights/        xmtcore_nnue.bin, xmtcore.nn, nnue_reference.txt, nn_reference.txt
 tools/          match.py (calibration matches against Stockfish)
 Makefile        Linux / MinGW build
 build.bat       Windows MSVC build
@@ -344,8 +351,8 @@ engine:
     Move Overhead: 150
 ```
 
-`xmtcore.nn` must be located in `dir`. Configure the opening book / explorer in lichess-bot; the engine itself
-has no opening book.
+Keep the `weights` directory beside the executable, or set `NNUEPath` and `NNPath` in `uci_options`.
+Configure the opening book / explorer in lichess-bot; the engine itself has no opening book.
 
 ---
 
@@ -374,4 +381,7 @@ decisions remain the author's.
 XMTCore is free software, released under the **GNU General Public License v3.0**. See [`LICENSE`](LICENSE).
 ## NNUE Evaluation (v2.0.0+)
 - **Architecture:** `(12,288 -> 512) x 2 -> 8 Output Buckets` (`16 King Buckets`, `SCReLU` activation) with AVX2 SIMD and Lazy Accumulator updates.
-- **Usage:** Place `xmtcore_nnue.bin` in the same directory as `XMTCore.exe` (or set the `NNUEPath` UCI option). Falls back automatically to classical PeSTO evaluation if `xmtcore_nnue.bin` is absent.
+- **Quantization:** `clip=127`, `output_scale=16`, matching the trained `nnue_king16_512.pt` checkpoint.
+- **Usage:** Keep `xmtcore_nnue.bin` in `weights/` beside the executable or place it beside the executable root. The default loader checks both locations; `NNUEPath` overrides them.
+- **Policy network:** `xmtcore.nn` is a separate file for policy-based move ordering and root tiebreaks. It is loaded from the executable directory or `weights/`, and can be overridden with `NNPath`.
+- **Fallback:** If NNUE is missing or invalid, classical PeSTO evaluation is used. Missing `xmtcore.nn` only disables policy-based ordering and tiebreaks.

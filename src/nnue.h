@@ -15,7 +15,7 @@ constexpr int NNUE_MAX_PLY = 128;
 constexpr int NNUE_ACC_STACK_SIZE = NNUE_MAX_PLY + 8;
 constexpr int NNUE_L1_SCALE = 64;
 constexpr int NNUE_CLIP = 127;
-constexpr int NNUE_OUTPUT_SCALE = 10;
+constexpr int NNUE_OUTPUT_SCALE = 16;
 
 struct alignas(32) Accumulator {
   int16_t values[2][NNUE_HIDDEN]{};

@@ -29,7 +29,7 @@
 
 using namespace xmt;
 
-#define XMT_VERSION "1.5.0"
+#define XMT_VERSION "2.0.1"
 
 static std::mutex g_outMutex;
 namespace xmt {
@@ -184,9 +184,20 @@ struct Engine {
   }
 
   void load_nnue() {
-    const std::string path = nnuePath.empty() ? exeDir + "/xmtcore_nnue.bin" : nnuePath;
     std::string err;
-    if (nnue_load(path, err)) {
+    std::string path = nnuePath;
+    bool loaded = false;
+    if (path.empty()) {
+      path = exeDir + "/xmtcore_nnue.bin";
+      loaded = nnue_load(path, err);
+      if (!loaded) {
+        path = exeDir + "/weights/xmtcore_nnue.bin";
+        loaded = nnue_load(path, err);
+      }
+    } else {
+      loaded = nnue_load(path, err);
+    }
+    if (loaded) {
       pos.refresh_nnue_accumulator();
       nnue_set_enabled(useNNUE);
       uci_out("info string NNUE loaded: " + path);
@@ -305,7 +316,7 @@ struct Engine {
         uci_out("option name UseNN type check default true");
         uci_out("option name NNPath type string default <empty>");
         uci_out("option name UseNNUE type check default true");
-        uci_out("option name NNUEPath type string default xmtcore_nnue.bin");
+        uci_out("option name NNUEPath type string default xmtcore_nnue.bin (fallback: weights/xmtcore_nnue.bin)");
         uci_out("option name NNPly type spin default 2 min 0 max 6");
         uci_out("option name NNMargin type spin default 15 min 0 max 100");
         uci_out("option name NNValueCp type spin default 30 min 0 max 300");

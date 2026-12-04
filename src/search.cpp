@@ -13,6 +13,10 @@ namespace xmt {
 
 void uci_out(const std::string& s);  // main.cpp (thread-safe)
 
+static inline int search_eval(const Position& pos) {
+  return (nnue_is_enabled() && nnue_is_loaded()) ? nnue_evaluate(pos) : evaluate(pos);
+}
+
 static inline int score_to_tt(int s, int ply) {
   if (s >= MATE_BOUND) return s + ply;
   if (s <= -MATE_BOUND) return s - ply;
@@ -107,7 +111,7 @@ int Worker::qsearch(int alpha, int beta, int ply) {
   if (stopped()) return 0;
   if (ply > seldepth) seldepth = ply;
   if (ply > 0 && pos.is_draw(ply)) return 0;
-  if (ply >= MAX_PLY - 1) return evaluate(pos);
+  if (ply >= MAX_PLY - 1) return search_eval(pos);
 
   const bool inCheck = pos.in_check();
   const uint64_t key = pos.key;
@@ -121,7 +125,7 @@ int Worker::qsearch(int alpha, int beta, int ply) {
 
   int stand = -INF, best = -INF;
   if (!inCheck) {
-    stand = best = evaluate(pos);
+    stand = best = search_eval(pos);
     if (stand >= beta) return stand;
     if (stand > alpha) alpha = stand;
   }
@@ -184,7 +188,7 @@ int Worker::search(int depth, int alpha, int beta, int ply, bool doNull) {
   if (ply > seldepth) seldepth = ply;
 
   if (pos.is_draw(ply)) return 0;
-  if (ply >= MAX_PLY - 2) return evaluate(pos);
+  if (ply >= MAX_PLY - 2) return search_eval(pos);
 
   alpha = std::max(alpha, -MATE + ply);
   beta = std::min(beta, MATE - ply - 1);
@@ -215,7 +219,7 @@ int Worker::search(int depth, int alpha, int beta, int ply, bool doNull) {
     }
   }
 
-  const int staticEval = (inCheck || pvNode) ? 0 : evaluate(pos);
+  const int staticEval = (inCheck || pvNode) ? 0 : search_eval(pos);
   const int us = pos.stm;
 
   if (!pvNode && !inCheck) {

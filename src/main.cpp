@@ -1,4 +1,4 @@
-﻿#include "syzygy.h"
+#include "syzygy.h"
 // XMTCore - native UCI engine (C++ search + PolicyValueNet exported from PyTorch)
 #include <chrono>
 #include <cmath>
@@ -29,7 +29,7 @@
 
 using namespace xmt;
 
-#define XMT_VERSION "2.0.1"
+#define XMT_VERSION "2.1.0"
 
 static std::mutex g_outMutex;
 namespace xmt {

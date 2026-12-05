@@ -28,7 +28,26 @@ def _get_state(checkpoint: Path) -> dict:
         obj = torch.load(checkpoint, map_location="cpu")
     if not isinstance(obj, dict) or obj.get("format") != "xmtcore-nnue-fp-v3":
         raise ValueError("unsupported checkpoint format")
-    return obj["state_dict"]
+    expected_config = {
+        "features": FEATURES, "hidden": HIDDEN, "buckets": BUCKETS,
+        "l1_scale": L1_SCALE, "clip": CLIP, "output_scale": OUTPUT_SCALE,
+    }
+    config = obj.get("config")
+    if not isinstance(config, dict) or any(config.get(key) != value for key, value in expected_config.items()):
+        raise ValueError(f"checkpoint architecture/config mismatch; expected {expected_config}")
+    state = obj.get("state_dict")
+    expected_shapes = {
+        "feature_weight.weight": (FEATURES + 1, HIDDEN),
+        "feature_bias": (HIDDEN,),
+        "output_weight": (BUCKETS, 2 * HIDDEN),
+        "output_bias": (BUCKETS,),
+    }
+    if not isinstance(state, dict) or any(
+        name not in state or not hasattr(state[name], "shape") or tuple(state[name].shape) != shape
+        for name, shape in expected_shapes.items()
+    ):
+        raise ValueError("checkpoint tensors do not match 12288 -> 512 x 2 -> 8")
+    return state
 
 
 def quantized_tensors(state: dict):
@@ -200,7 +219,10 @@ def main() -> None:
     parser.add_argument("--reference", default="weights/nnue_reference.txt")
     args = parser.parse_args()
     model = TinyNNUE()
-    model.load_state_dict(_get_state(Path(args.checkpoint)))
+    try:
+        model.load_state_dict(_get_state(Path(args.checkpoint)), strict=True)
+    except (ValueError, RuntimeError) as exc:
+        parser.error(str(exc))
     tensors = quantized_tensors(model.state_dict())
     l1w, l1b, l2, out_bias = tensors
 

@@ -10,5 +10,5 @@ jobs:
       - uses: actions/checkout@v4
       - run: make ARCH=x86-64-v2
       - run: make test ARCH=x86-64-v2
-      - run: ./XMTCore --version | grep -Fx 'XMTCore 2.0.1'
+      - run: ./XMTCore --version | grep -Fx "XMTCore $(grep -oP '(?<=#define XMT_VERSION ")[^"]+' src/main.cpp)"
       - run: ./XMTCore --nnue-test weights/nnue_reference.txt weights/xmtcore_nnue.bin

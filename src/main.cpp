@@ -29,7 +29,7 @@
 
 using namespace xmt;
 
-#define XMT_VERSION "2.1.0"
+#define XMT_VERSION "2.1.1"
 
 static std::mutex g_outMutex;
 namespace xmt {
@@ -269,7 +269,22 @@ struct Engine {
     worker = std::thread([this, copy, lim]() {
       Move m = searcher.think(copy, lim);
       Move pm = searcher.last_ponder();
-      if (pm != NO_MOVE) uci_out("bestmove " + move_to_uci(m) + " ponder " + move_to_uci(pm));
+      Position ponderPos = copy;
+      auto applyLegal = [](Position& p, Move candidate) {
+        if (candidate == NO_MOVE) return false;
+        Move legal[256];
+        int n = generate(p, legal, false);
+        for (int i = 0; i < n; ++i) {
+          if (from_sq(legal[i]) != from_sq(candidate) ||
+              to_sq(legal[i]) != to_sq(candidate) ||
+              promo_of(legal[i]) != promo_of(candidate)) continue;
+          if (p.do_move(legal[i])) return true;
+        }
+        return false;
+      };
+      const bool bestApplied = applyLegal(ponderPos, m);
+      const bool ponderLegal = bestApplied && applyLegal(ponderPos, pm);
+      if (ponderLegal) uci_out("bestmove " + move_to_uci(m) + " ponder " + move_to_uci(pm));
       else uci_out("bestmove " + move_to_uci(m));
     });
   }

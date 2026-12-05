@@ -348,6 +348,7 @@ void Worker::hash_update_pv(int ply, Move m) {
 
 // ------------------------------------------------------------ Root
 int Worker::search_root(int depth, int alpha, int beta) {
+  ponderMove = NO_MOVE;
   int best = -INF, fallback = -INF;
   const bool useNet = opts.useNN && net && net->loaded();
   const int margin0 = (useNet && opts.nnMargin > 0) ? opts.nnMargin : 0;
@@ -406,6 +407,8 @@ void Worker::print_info(int depth, int score, int64_t ms) {
 }
 
 Move Worker::think(const Position& rootPos, const Limits& lim) {
+  ponderMove = NO_MOVE;
+  completedPonder = NO_MOVE;
   pos = rootPos;
   startTime = std::chrono::steady_clock::now();
   nodes = 0; nnEvals = 0; seldepth = 0; rootDepth = 0;
@@ -433,8 +436,6 @@ Move Worker::think(const Position& rootPos, const Limits& lim) {
       return tbMove;
     }
   }
-  ponderMove = NO_MOVE;
-  completedPonder = NO_MOVE;
   wasPondering = (id == 0 && lim.ponder);
   if (root.size() == 1 && !lim.infinite && !lim.ponder && lim.depth == 0) return root.front().move;
   if (id != 0 && root.size() == 1) return NO_MOVE;
@@ -703,6 +704,7 @@ uint64_t Searcher::total_nodes() const {
 }
 
 Move Searcher::think(const Position& rootPos, const Limits& lim) {
+  lastPonder = NO_MOVE;
   ponderFlag.store(lim.ponder, std::memory_order_release);
   tt.new_search();
   for (auto& w : workers) {
